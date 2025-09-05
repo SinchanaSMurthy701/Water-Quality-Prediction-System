@@ -1,0 +1,51 @@
+# app.py
+from flask import Flask, request, jsonify
+import pandas as pd
+import joblib
+from datetime import datetime
+
+app = Flask(__name__)
+
+# Load the trained model and feature names
+model = joblib.load('best_water_potability_model.pkl')
+# When you trained the model, what features did it expect?
+# We need to recreate the exact feature set for a new prediction.
+# This should be the list of columns from `X.columns` after preprocessing.
+# For this example, let's assume we saved them. A better way is to save a list.
+# We'll simulate it. In a real project, save this list during training.
+expected_features = ['ph', 'temperature', 'turbidity', 'conductivity', 'hour', 'day_of_week', 'month', 'ph_lag_1', ...] # This should be complete
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    try:
+        # 1. Get JSON data from the request
+        data = request.get_json()
+        # Assume data is a dictionary of sensor readings for the current time
+        # e.g., {'ph': 7.2, 'temperature': 15.6, 'turbidity': 4.1, 'conductivity': 250}
+
+        # 2. Create a DataFrame from the input
+        input_df = pd.DataFrame([data])
+        input_df['timestamp'] = pd.Timestamp.now()
+        input_df.set_index('timestamp', inplace=True)
+
+        # 3. **CRITICAL: Feature Engineering for the new data point**
+        # This is the hardest part. To make a prediction for the future, you need the lagged values.
+        # In a real system, you would store recent readings in a database (e.g., SQLite, Redis)
+        # to calculate these lags. For this example, we'll skip it and assume the input
+        # already contains all the necessary pre-calculated features.
+
+        # 4. Ensure the input has the exact same features as the training data
+        # Reindex to add missing columns and remove extra ones, filling with 0 (or a better strategy)
+        input_df = input_df.reindex(columns=expected_features, fill_value=0)
+
+        # 5. Make the prediction
+        prediction = model.predict(input_df)[0]
+
+        # 6. Return the prediction as JSON
+        return jsonify({'predicted_dissolved_oxygen': prediction, 'status': 'success'})
+
+    except Exception as e:
+        return jsonify({'error': str(e), 'status': 'failed'})
+
+if __name__ == '__main__':
+    app.run(debug=True, host='0.0.0.0')

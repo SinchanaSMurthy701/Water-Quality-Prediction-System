@@ -1,0 +1,314 @@
+# dashboard.py
+import streamlit as st
+import pandas as pd
+import joblib
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+
+# Set the page configuration
+st.set_page_config(
+    page_title="Water Potability Analyst",
+    page_icon="💧",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Load assets (model, scaler, data) with caching
+# This ensures they are only loaded once when the app starts
+@st.cache_resource
+def load_model():
+    """Load the trained model."""
+    return joblib.load('best_water_potability_model.pkl')
+
+@st.cache_resource
+def load_scaler():
+    """Load the fitted scaler."""
+    return joblib.load('standard_scaler.pkl')
+
+@st.cache_data
+def load_data():
+    """Load the processed training data for visualizations."""
+    return pd.read_csv('X_train.csv')
+
+# Load the assets
+try:
+    model = load_model()
+    scaler = load_scaler()
+    df = load_data()
+    feature_names = df.drop('Potability', axis=1).columns.tolist()
+except FileNotFoundError as e:
+    st.error(f"❌ Error loading required files: {e}")
+    st.stop()
+
+# App title and description
+st.title("💧 Water Potability Prediction Dashboard")
+st.markdown("""
+This interactive dashboard predicts the potability of water samples based on their physicochemical properties.
+Upload a CSV file or input values manually to get predictions.
+""")
+
+# Create a sidebar for navigation
+st.sidebar.title("Navigation")
+app_mode = st.sidebar.radio("Choose a section", 
+                           ["Project Overview", "Data Exploration", "Model Prediction", "Model Performance"])
+
+# Section 1: Project Overview
+if app_mode == "Project Overview":
+    st.header("📊 Project Overview")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        df = load_data()
+        st.subheader("Dataset Summary")
+        st.write(f"**Total Samples:** {df.shape[0]}")
+        st.write(f"**Number of Features:** {df.shape[1] - 1}") # Subtract the target column
+        st.write(f"**Potable Samples:** {df['Potability'].sum()} ({(df['Potability'].sum() / len(df) * 100):.1f}%)")
+        st.write(f"**Non-Potable Samples:** {len(df) - df['Potability'].sum()} ({(100 - df['Potability'].sum() / len(df) * 100):.1f}%)")
+        
+        # Show feature names
+        with st.expander("View all features used"):
+            for i, feature in enumerate(feature_names, 1):
+                st.write(f"{i}. {feature}")
+    
+    with col2:
+        st.subheader("Target Distribution")
+        fig, ax = plt.subplots(figsize=(8, 6))
+        df['Potability'].value_counts().plot(kind='bar', color=['salmon', 'lightblue'], ax=ax)
+        ax.set_title('Distribution of Potability Classes')
+        ax.set_xlabel('Potability (0: Not Potable, 1: Potable)')
+        ax.set_ylabel('Count')
+        ax.set_xticklabels(['Not Potable', 'Potable'], rotation=0)
+        for container in ax.containers:
+            ax.bar_label(container)
+        st.pyplot(fig)
+
+    st.subheader("How to Use This Dashboard")
+    st.markdown("""
+    1. **Data Exploration**: Explore the distributions and relationships between different water quality parameters.
+    2. **Model Prediction**: Input water quality values manually or upload a CSV file to get potability predictions.
+    3. **Model Performance**: View the performance metrics and confusion matrix of the trained model.
+    """)
+
+# Section 2: Data Exploration
+elif app_mode == "Data Exploration":
+    st.header("🔍 Data Exploration")
+    
+    tab1, tab2, tab3 = st.tabs(["Feature Distributions", "Correlation Analysis", "Feature vs Target"])
+    
+    with tab1:
+        st.subheader("Distribution of Features")
+        selected_feature = st.selectbox("Select a feature to visualize:", feature_names)
+        
+        fig, ax = plt.subplots(figsize=(10, 6))
+        df[selected_feature].hist(bins=30, ax=ax, edgecolor='black', alpha=0.7)
+        ax.set_title(f'Distribution of {selected_feature}')
+        ax.set_xlabel(selected_feature)
+        ax.set_ylabel('Frequency')
+        st.pyplot(fig)
+        
+        st.write(f"**Statistics for {selected_feature}:**")
+        st.write(df[selected_feature].describe())
+    
+    with tab2:
+        st.subheader("Feature Correlation Matrix")
+        fig, ax = plt.subplots(figsize=(12, 10))
+        correlation_matrix = df.corr()
+        sns.heatmap(correlation_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0, ax=ax)
+        ax.set_title('Correlation Between Features')
+        st.pyplot(fig)
+        
+        st.info("💡 Look for features highly correlated with **Potability** (the target variable).")
+    
+    with tab3:
+        st.subheader("Feature Relationship with Potability")
+        feature_x = st.selectbox("Select X-axis feature:", feature_names, key='x_feature')
+        feature_y = st.selectbox("Select Y-axis feature:", feature_names, key='y_feature')
+        
+        fig, ax = plt.subplots(figsize=(10, 6))
+        scatter = ax.scatter(df[feature_x], df[feature_y], c=df['Potability'], 
+                            alpha=0.6, cmap='viridis')
+        ax.set_xlabel(feature_x)
+        ax.set_ylabel(feature_y)
+        ax.set_title(f'{feature_y} vs {feature_x} (colored by Potability)')
+        legend = ax.legend(*scatter.legend_elements(), title="Potability")
+        ax.add_artist(legend)
+        st.pyplot(fig)
+
+# Section 3: Model Prediction
+elif app_mode == "Model Prediction":
+    st.header("🔮 Model Prediction")
+    
+    prediction_method = st.radio("Choose input method:", 
+                                ["Manual Input", "CS File Upload"])
+    
+    if prediction_method == "Manual Input":
+        st.subheader("Enter Water Quality Parameters")
+        
+        # Create input fields for all features
+        input_data = {}
+        cols = st.columns(3)
+        
+        for i, feature in enumerate(feature_names):
+            with cols[i % 3]:
+                # Set reasonable min/max values based on the data statistics
+                min_val = float(df[feature].min() * 0.8)
+                max_val = float(df[feature].max() * 1.2)
+                default_val = float(df[feature].median())
+                
+                input_data[feature] = st.number_input(
+                    label=feature,
+                    min_value=min_val,
+                    max_value=max_val,
+                    value=default_val,
+                    step=0.1,
+                    help=f"Range: {min_val:.2f} to {max_val:.2f}"
+                )
+        
+        # Predict button
+        if st.button("Predict Potability", type="primary"):
+            # Create DataFrame for prediction
+            input_df = pd.DataFrame([input_data])
+            
+            # Preprocess the input
+            input_scaled = scaler.transform(input_df)
+            
+            # Make prediction
+            prediction = model.predict(input_scaled)[0]
+            prediction_proba = model.predict_proba(input_scaled)[0]
+            
+            # Display results
+            st.subheader("Prediction Results")
+            
+            result_col1, result_col2 = st.columns(2)
+            
+            with result_col1:
+                if prediction == 1:
+                    st.success("✅ Prediction: **POTABLE**")
+                else:
+                    st.error("❌ Prediction: **NOT POTABLE**")
+            
+            with result_col2:
+                st.metric("Confidence (Potable)", f"{prediction_proba[1] * 100:.2f}%")
+                st.metric("Confidence (Not Potable)", f"{prediction_proba[0] * 100:.2f}%")
+            
+            # Show probability bar chart
+            fig, ax = plt.subplots(figsize=(8, 3))
+            bars = ax.barh(['Not Potable', 'Potable'], [prediction_proba[0], prediction_proba[1]], 
+                          color=['salmon', 'lightgreen'])
+            ax.set_xlim(0, 1)
+            ax.set_title('Prediction Confidence')
+            ax.bar_label(bars, fmt='%.3f')
+            st.pyplot(fig)
+    
+    else:  # CSV File Upload
+        st.subheader("Upload CSV File for Batch Prediction")
+        uploaded_file = st.file_uploader("Choose a CSV file", type="csv")
+        
+        if uploaded_file is not None:
+            try:
+                # Read the uploaded file
+                new_data = pd.read_csv(uploaded_file)
+                st.write("**Uploaded Data Preview:**")
+                st.dataframe(new_data.head())
+                
+                # Check if all required features are present
+                missing_features = set(feature_names) - set(new_data.columns)
+                if missing_features:
+                    st.error(f"❌ Missing columns in uploaded file: {list(missing_features)}")
+                else:
+                    if st.button("Predict on Uploaded Data"):
+                        # Preprocess and predict
+                        new_data_processed = new_data[feature_names].fillna(df[feature_names].median())
+                        new_data_scaled = scaler.transform(new_data_processed)
+                        predictions = model.predict(new_data_scaled)
+                        predictions_proba = model.predict_proba(new_data_scaled)
+                        
+                        # Add predictions to the dataframe
+                        results_df = new_data.copy()
+                        results_df['Prediction'] = predictions
+                        results_df['Potable_Probability'] = predictions_proba[:, 1]
+                        results_df['Prediction_Label'] = results_df['Prediction'].apply(
+                            lambda x: 'Potable' if x == 1 else 'Not Potable'
+                        )
+                        
+                        st.success("✅ Predictions completed!")
+                        st.write("**Results:**")
+                        st.dataframe(results_df)
+                        
+                        # Download results
+                        csv = results_df.to_csv(index=False)
+                        st.download_button(
+                            label="Download Predictions as CSV",
+                            data=csv,
+                            file_name="water_potability_predictions.csv",
+                            mime="text/csv"
+                        )
+                        
+            except Exception as e:
+                st.error(f"Error processing file: {str(e)}")
+
+# Section 4: Model Performance
+elif app_mode == "Model Performance":
+    st.header("📈 Model Performance")
+    
+    # Load test data (you would need to save this from your training script)
+    try:
+        X_test = pd.read_csv('X_test.csv')
+        y_test = pd.read_csv('y_test.csv').squeeze()
+        
+        # Make predictions on test set
+        if hasattr(model, 'predict_proba'):
+            y_pred_proba = model.predict_proba(X_test)[:, 1]
+        y_pred = model.predict(X_test)
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.subheader("Confusion Matrix")
+            fig, ax = plt.subplots(figsize=(8, 6))
+            cm = confusion_matrix(y_test, y_pred)
+            disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=['Not Potable', 'Potable'])
+            disp.plot(cmap='Blues', ax=ax)
+            ax.set_title('Confusion Matrix on Test Data')
+            st.pyplot(fig)
+        
+        with col2:
+            st.subheader("Class Distribution in Predictions")
+            pred_counts = pd.Series(y_pred).value_counts()
+            fig, ax = plt.subplots(figsize=(8, 6))
+            ax.pie(pred_counts, labels=['Not Potable', 'Potable'], autopct='%1.1f%%', 
+                  colors=['salmon', 'lightgreen'], startangle=90)
+            ax.set_title('Prediction Distribution')
+            st.pyplot(fig)
+        
+        # Show feature importance if available
+        if hasattr(model, 'feature_importances_'):
+            st.subheader("Feature Importance")
+            feature_importance = pd.DataFrame({
+                'feature': feature_names,
+                'importance': model.feature_importances_
+            }).sort_values('importance', ascending=False)
+            
+            fig, ax = plt.subplots(figsize=(10, 8))
+            ax.barh(feature_importance['feature'], feature_importance['importance'], color='teal')
+            ax.set_xlabel('Importance Score')
+            ax.set_title('Feature Importance')
+            st.pyplot(fig)
+            
+    except FileNotFoundError:
+        st.warning("Test data not available for performance evaluation. Run the training script first.")
+
+# Footer
+st.sidebar.markdown("---")
+st.sidebar.info(
+    """
+    **Water Potability Prediction System**
+    - Built with Streamlit
+    - Powered by Scikit-learn & XGBoost
+    - Dataset: Water Quality Parameters
+    """
+)
+
+# Run the app with: streamlit run dashboard.py

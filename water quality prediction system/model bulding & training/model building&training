@@ -1,0 +1,180 @@
+# model_training.py
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import (accuracy_score, classification_report, 
+                             confusion_matrix, ConfusionMatrixDisplay, 
+                             roc_auc_score, RocCurveDisplay)
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from xgboost import XGBClassifier
+from sklearn.svm import SVC
+import joblib  # To save the model and scaler
+import os
+print("Current working directory:",os.getcwd())
+
+# 1. Load the Preprocessed Data
+print("="*50)
+print("1. LOADING PREPROCESSED DATA")
+print("="*50)
+X_train = pd.read_csv('model bulding & training\X_train.csv')
+X_test = pd.read_csv('model bulding & training\X_test.csv')
+y_train = pd.read_csv('model bulding & training\y_train.csv').squeeze() # Squeeze to convert DataFrame to Series
+y_test = pd.read_csv('model bulding & training\y_test.csv').squeeze()
+
+print(f"Training set: {X_train.shape}")
+print(f"Testing set: {X_test.shape}")
+
+# 2. Feature Scaling (Important for SVM and Logistic Regression)
+print("\n" + "="*50)
+print("2. FEATURE SCALING")
+print("="*50)
+# Initialize the Scaler
+scaler = StandardScaler()
+# Fit on TRAINING data only to avoid data leakage
+X_train_scaled = scaler.fit_transform(X_train)
+# Transform the TEST data using the parameters from the training data
+X_test_scaled = scaler.transform(X_test)
+
+print("Scaling complete. Features are now standardized.")
+
+# 3. Initialize Models
+print("\n" + "="*50)
+print("3. MODEL TRAINING")
+print("="*50)
+models = {
+    'Logistic Regression': LogisticRegression(random_state=42, max_iter=1000),
+    'Random Forest': RandomForestClassifier(random_state=42, n_estimators=100),
+    'XGBoost': XGBClassifier(random_state=42, eval_metric='logloss', use_label_encoder=False),
+    'Support Vector Machine': SVC(random_state=42, probability=True) # probability=True for ROC curve
+}
+
+# Dictionary to store model performance
+performance = {}
+
+# 4. Train, Predict, and Evaluate Each Model
+for name, model in models.items():
+    print(f"\n--- Training {name} ---")
+    
+    # Choose scaled or unscaled data
+    # Tree-based models (RF, XGB) often don't need scaling, but linear models (LR, SVM) do.
+    if name in ['Logistic Regression', 'Support Vector Machine']:
+        train_data = X_train_scaled
+        test_data = X_test_scaled
+    else:
+        test_data = X_test
+        
+    # Train the model
+    model.fit(train_data, y_train)
+    
+    # Make predictions
+    y_pred = model.predict(test_data)
+    y_pred_proba = model.predict_proba(test_data)[:, 1] # Probabilities for the positive class (1)
+    
+    # Calculate metrics
+    accuracy = accuracy_score(y_test, y_pred)
+    roc_auc = roc_auc_score(y_test, y_pred_proba)
+    report = classification_report(y_test, y_pred, output_dict=True)
+    
+    # Store performance
+    performance[name] = {
+        'model': model,
+        'accuracy': accuracy,
+        'roc_auc': roc_auc,
+        'precision_1': report['1']['precision'],
+        'recall_1': report['1']['recall'],
+        'f1_1': report['1']['f1-score']
+    }
+    
+    print(f"  Accuracy: {accuracy:.4f}")
+    print(f"  ROC-AUC: {roc_auc:.4f}")
+    print(f"  Precision (Class 1): {report['1']['precision']:.4f}")
+    print(f"  Recall (Class 1): {report['1']['recall']:.4f}")
+
+# 5. Compare Model Performance
+print("\n" + "="*50)
+print("4. MODEL PERFORMANCE COMPARISON")
+print("="*50)
+performance_df = pd.DataFrame.from_dict(performance, orient='index')
+performance_df = performance_df[['accuracy', 'roc_auc', 'precision_1', 'recall_1', 'f1_1']].round(4)
+print(performance_df.sort_values(by='roc_auc', ascending=False))
+
+# 6. Visualize Results for the Best Model
+print("\n" + "="*50)
+print("5. DETAILED ANALYSIS OF BEST MODEL")
+print("="*50)
+# Find the best model based on ROC-AUC (a good overall metric for imbalance)
+best_model_name = performance_df['roc_auc'].idxmax()
+best_model = performance[best_model_name]['model']
+
+print(f"Best model is: {best_model_name}")
+
+# Get predictions from the best model for detailed analysis
+if best_model_name in ['Logistic Regression', 'Support Vector Machine']:
+    test_data_for_best = X_test_scaled
+else:
+    test_data_for_best = X_test
+
+y_pred_best = best_model.predict(test_data_for_best)
+y_pred_proba_best = best_model.predict_proba(test_data_for_best)[:, 1]
+
+# 6a. Confusion Matrix
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
+
+cm = confusion_matrix(y_test, y_pred_best)
+disp = ConfusionMatrixDisplay(confusion_matrix=cm)
+disp.plot(ax=ax1, cmap='Blues')
+ax1.set_title(f'Confusion Matrix - {best_model_name}')
+
+# 6b. ROC Curve
+RocCurveDisplay.from_predictions(y_test, y_pred_proba_best, ax=ax2, name=best_model_name)
+ax2.plot([0, 1], [0, 1], linestyle='--', label='Chance (AUC = 0.5)')
+ax2.set_title('ROC Curve')
+ax2.legend()
+
+plt.suptitle(f'Performance Evaluation for {best_model_name}', fontsize=16)
+plt.tight_layout()
+plt.savefig('best_model_performance.png', dpi=100, bbox_inches='tight')
+plt.close()
+
+# 6c. Feature Importance (for tree-based models)
+if hasattr(best_model, 'feature_importances_'):
+    print("\nTop 10 Most Important Features:")
+    feature_importances = pd.Series(best_model.feature_importances_, index=X_train.columns)
+    feature_importances.sort_values(ascending=False, inplace=True)
+    
+    plt.figure(figsize=(10, 6))
+    feature_importances.head(10).plot(kind='barh', color='teal')
+    plt.title(f'Top 10 Feature Importances - {best_model_name}')
+    plt.xlabel('Importance Score')
+    plt.tight_layout()
+    plt.savefig('feature_importance.png', dpi=100, bbox_inches='tight')
+    plt.close()
+    
+    print(feature_importances.head(10))
+elif best_model_name == 'Logistic Regression':
+    print("\nLogistic Regression Coefficients:")
+    coefficients = pd.Series(best_model.coef_[0], index=X_train.columns)
+    coefficients.sort_values(ascending=False, inplace=True)
+    print(coefficients)
+
+# 7. Save the Best Model and Scaler for future use
+print("\n" + "="*50)
+print("6. SAVING THE BEST MODEL")
+print("="*50)
+# Save the best model
+joblib.dump(best_model, 'best_water_potability_model.pkl')
+# Save the scaler as well, so we can preprocess new data the same way
+joblib.dump(scaler, 'standard_scaler.pkl')
+
+print("Best model saved as 'best_water_potability_model.pkl'")
+print("Scaler saved as 'standard_scaler.pkl'")
+
+# 8. Final Classification Report for the Best Model
+print("\n" + "="*50)
+print("7. FINAL CLASSIFICATION REPORT")
+print("="*50)
+print(classification_report(y_test, y_pred_best, target_names=['Not Potable (0)', 'Potable (1)']))

@@ -1,0 +1,25 @@
+import requests
+import json
+
+# The data to send in the request
+sample_data = {
+    "ph": 7.08,
+    "Hardness": 196.0,
+    "Solids": 22000.0,
+    "Chloramines": 7.0,
+    "Sulfate": 350.0,
+    "Conductivity": 400.0,
+    "Organic_carbon": 15.0,
+    "Trihalomethanes": 65.0,
+    "Turbidity": 4.0
+}
+
+# The URL of your API
+url = 'http://127.0.0.1:5000/predict'
+
+# Send the POST request
+response = requests.post(url, json=sample_data)
+
+# Print the response
+print(response.status_code)
+print(json.dumps(response.json(), indent=2))
